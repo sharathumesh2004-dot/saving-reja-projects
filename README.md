@@ -4,6 +4,14 @@ Save 7 key details of each real-estate project and recall them any time.
 
 Open `index.html` in a browser to try it. Until Supabase is connected it runs in **demo mode** (data stays in that browser only, and does not move to Supabase later).
 
+## Project types
+
+- **Flats for Sale:** 7 steps, prices in Lakh or Cr.
+- **Plots:** 6 steps (no towers), land area with a unit, plot sizes.
+- **Rental:** monthly rent in thousands, plus optional deposit and maintenance.
+
+The last step has a notes box with its own mic.
+
 ## Voice filling
 
 Tap **Speak**, talk, then tap **Stop**. Say the label before each detail:

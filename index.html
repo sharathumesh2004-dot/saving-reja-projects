@@ -84,13 +84,18 @@ th{font-size:12px;color:var(--muted);text-transform:uppercase}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ====== PASTE YOUR SUPABASE DETAILS HERE (see README) ====== */
-const SUPABASE_URL = "";   // example: https://abcdxyz.supabase.co
+const SUPABASE_URL = "https://tomajgergrvsjaottqhp.supabase.co";   // example: https://abcdxyz.supabase.co
 const SUPABASE_KEY = "";   // the PUBLISHABLE key (never the secret / service_role key)
 /* =========================================================== */
 
 const BUCKET = "project-files";
 const MAX_MB = 10;
-const STEPS = ["Name & Location","Land Area","Units","Towers & Floors","Dimensions & Pricing","Amenities","Salesperson & Files"];
+const STEPS = ["Name & Location","Land Area","Units","Towers & Floors","Dimensions & Pricing","Amenities","Notes, Salesperson & Files"];
+const TYPES = {sale:"Flats for Sale", plot:"Plots", rent:"Rental"};
+const BHK = ["1 BHK","2 BHK","3 BHK","4 BHK"];
+const PLOT_SIZES = ["30 x 40","30 x 50","40 x 60","50 x 80"];
+const AREA_UNITS = ["Acres","Guntha","Cents","Sq.yd","Sq.ft"];
+const rows = type => (type==="plot" ? PLOT_SIZES.slice(0,3) : BHK.slice(0,3)).map(t => ({type:t,size:"",price:"",unit:type==="rent"?"Thousand":"Lakh"}));
 const AMENITIES = {
   "Sports":["Basketball Court","Tennis Court","Badminton Court","Cricket Net","Indoor Games"],
   "Fitness & Leisure":["Swimming Pool","Gym","Jogging Track","Yoga Deck","Spa"],
@@ -169,24 +174,34 @@ const store = {
 };
 
 /* ---------- Helpers ---------- */
-const inLakh = c => Number(c.price) * (c.unit === "Cr" ? 100 : 1);
-const money = c => `₹${Number(c.price)} ${c.unit === "Cr" ? "Cr" : "Lakh"}`;
+const RUPEES = {Thousand:1e3, Lakh:1e5, Cr:1e7};
+const amount = c => Number(c.price) * RUPEES[c.unit];
+const money = c => c.unit==="Thousand" ? `₹${Math.round(amount(c)).toLocaleString("en-IN")} / month` : `₹${Number(c.price)} ${c.unit}`;
 const priced = p => p.configs.filter(c => c.type && Number(c.price) > 0);
-const startPrice = p => { const a = priced(p).sort((x,y) => inLakh(x)-inLakh(y)); return a.length ? money(a[0]) : "—"; };
-const blank = () => ({id:uid(), name:"", location:"", acres:"", total:"", available:"",
-  towers:[{name:"A",floors:""}], configs:["1 BHK","2 BHK","3 BHK"].map(type => ({type,size:"",price:"",unit:"Lakh"})),
-  amenities:[], salesName:"", salesPhone:"", files:[]});
+const startPrice = p => { const a = priced(p).sort((x,y) => amount(x)-amount(y)); return a.length ? money(a[0]) : "—"; };
+const typeOf = p => TYPES[p.type] ? p.type : "sale"; // older saved projects have no type
+const blank = () => ({id:uid(), type:"sale", name:"", location:"", acres:"", areaUnit:"Acres", total:"", available:"",
+  towers:[{name:"A",floors:""}], configs:rows("sale"), deposit:"", maintenance:"",
+  amenities:[], notes:"", salesName:"", salesPhone:"", files:[]});
+const words = p => typeOf(p)==="plot" ? {units:"plots", pricing:"Plot Sizes & Pricing", area:"Land area"}
+  : {units:"units", pricing: typeOf(p)==="rent" ? "Flats & Monthly Rent" : "Dimensions & Pricing", area:"Acres"};
+const area = p => p.acres ? `${p.acres} ${p.areaUnit || "Acres"}` : "";
+const rupees = v => v ? `₹${Number(v).toLocaleString("en-IN")}` : "";
 
 function pitch(p){
-  const towers = p.towers.filter(t => t.name);
+  const plot = typeOf(p)==="plot", w = words(p);
+  const towers = plot ? [] : p.towers.filter(t => t.name);
   return [
-    `${p.name}, ${p.location}`,
-    p.acres && `Land area: ${p.acres} acres`,
-    `Units: ${p.available} available out of ${p.total}`,
+    `${p.name}, ${p.location} (${TYPES[typeOf(p)]})`,
+    p.acres && `Land area: ${area(p)}`,
+    `${plot?"Plots":"Units"}: ${p.available} available out of ${p.total}`,
     towers.length && `Towers: ${towers.map(t => t.name + (t.floors ? ` (${t.floors} floors)` : "")).join(", ")}`,
-    "", "Pricing:",
+    "", typeOf(p)==="rent" ? "Rent:" : "Pricing:",
     ...priced(p).map(c => `• ${c.type}${c.size ? ` (${c.size} sq.ft)` : ""} – ${money(c)}`),
+    typeOf(p)==="rent" && p.deposit && `Security deposit: ${rupees(p.deposit)}`,
+    typeOf(p)==="rent" && p.maintenance && `Maintenance: ${rupees(p.maintenance)} / month`,
     p.amenities.length && `\nAmenities: ${p.amenities.join(", ")}`,
+    p.notes && `\nNotes: ${p.notes}`,
     (p.salesName || p.salesPhone) && `\nContact: ${[p.salesName,p.salesPhone].filter(Boolean).join(" – ")}`
   ].filter(x => x || x === "").join("\n");
 }
@@ -209,19 +224,26 @@ async function home(){
   try { list = await store.list(); }
   catch (e) { app.innerHTML = `<div class="err">Could not load projects: ${esc(e.message)}</div>`; return; }
   app.innerHTML = `${demoNote()}
-    <div class="hero"><h1>Your projects, always at your fingertips</h1><p>Enter 7 details once. Recall them any time.</p>${skyline}</div>
-    <input id="q" placeholder="Search by project name or location…" aria-label="Search projects" style="margin-bottom:16px">
+    <div class="hero"><h1>Your projects, always at your fingertips</h1><p>Enter the key details once. Recall them any time.</p>${skyline}</div>
+    <input id="q" placeholder="Search by project name or location…" aria-label="Search projects" style="margin-bottom:10px">
+    <div class="chips" style="margin-bottom:16px">${["all",...Object.keys(TYPES)].map(k => `<button class="chip ${k==="all"?"on":""}" data-filter="${k}">${TYPES[k]||"All"}</button>`).join("")}</div>
     <div class="grid" id="list"></div>`;
+  let filter = "all";
   const draw = () => {
     const q = $("#q").value.toLowerCase();
-    const shown = list.filter(p => (p.name + " " + p.location).toLowerCase().includes(q));
+    const shown = list.filter(p => (filter==="all" || typeOf(p)===filter) && (p.name + " " + p.location).toLowerCase().includes(q));
     $("#list").innerHTML = shown.map(p => `<button class="card project" data-id="${esc(p.id)}">
       <h3>${esc(p.name)}</h3><p class="hint">📍 ${esc(p.location)}</p>
-      <p style="margin-top:12px"><span class="tag">From ${esc(startPrice(p))}</span><span class="tag">${esc(p.available)} units available</span></p></button>`).join("")
-      || `<div class="card">${list.length ? "No project matches your search." : "No projects yet. Click <b>+ New Project</b> to add your first one."}</div>`;
+      <p style="margin-top:12px"><span class="tag">${TYPES[typeOf(p)]}</span><span class="tag">From ${esc(startPrice(p))}</span><span class="tag">${esc(p.available)} ${words(p).units} available</span></p></button>`).join("")
+      || `<div class="card">${list.length ? "No project matches." : "No projects yet. Click <b>+ New Project</b> to add your first one."}</div>`;
     document.querySelectorAll(".project").forEach(b => b.onclick = () => view(list.find(p => p.id === b.dataset.id)));
   };
-  $("#q").oninput = draw; draw();
+  $("#q").oninput = draw;
+  document.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll("[data-filter]").forEach(x => x.classList.toggle("on", x===b)); draw();
+  });
+  draw();
 }
 
 /* ---------- Voice: free, uses the browser's built-in speech recognition ---------- */
@@ -247,11 +269,13 @@ function digits(text){
   return out.join(" ").replace(/(\d+) point (\d+(?: \d\b)*)/gi, (_,a,b) => `${a}.${b.replace(/ /g,"")}`);
 }
 
-const STOP = String.raw`(?=\s*(?:[,;]|\.(?:\s|$)|$|\b(?:(?:and )?(?:his|her) |number\b|and (?:it|its|this|that|there|here|we|the|then|also)|it(?:'s| is| has)|there (?:is|are)|which|we have|having|with)\b|\b(?:around|about|nearly|almost)\s+[\w.]+\s*acres?\b|\b(?:project name|location|located|sales ?(?:person|man|executive)|contact|phone|mobile|total|available|tower|block|amenities)\b|\b[\w.]+\s*(?:acres?|units?|flats?|bhk)\b))`;
+const STOP = String.raw`(?=\s*(?:[,;]|\.(?:\s|$)|$|\b(?:(?:and )?(?:his|her) |number\b|and (?:it|its|this|that|there|here|we|the|then|also)|it(?:'s| is| has)|there (?:is|are)|which|we have|having|with)\b|\b(?:around|about|nearly|almost)\s+[\w.]+\s*acres?\b|\b(?:project name|location|located|sales ?(?:person|man|executive)|contact|phone|mobile|total|available|tower|block|amenities)\b|\b[\w.]+\s*(?:acres?|units?|flats?|plots?|bhk)\b))`;
 const AMENITY_WORDS = {"Basketball Court":"basket ?ball","Tennis Court":"(?<!table )tennis","Badminton Court":"badminton","Cricket Net":"cricket","Indoor Games":"indoor games?","Swimming Pool":"swimming|pool","Gym":"gym","Jogging Track":"jogging","Yoga Deck":"yoga","Spa":"spa","Clubhouse":"club ?house","Kids Play Area":"(?:kids?|children'?s?) play","Garden / Park":"garden|park(?!ing)","Party Hall":"party hall","Senior Citizen Area":"senior citizens?","24x7 Security":"security","CCTV":"cctv","Power Backup":"power ?back ?up","Lift":"lifts?|elevators?","Covered Parking":"parking","EV Charging":"ev charg\\w*","Rainwater Harvesting":"rain ?water"};
 
-function parseSpeech(raw){
-  const r = {towers:[], configs:[], amenities:[]};
+function parseSpeech(raw, current="sale"){
+  const r = {towers:[], configs:[], amenities:[], type:"", notes:""};
+  const noted = raw.match(/\b(?:add (?:a )?note|note that|notes?(?: is)?\s*:)\s*(.+)$/i);
+  if (noted){ r.notes = noted[1].trim(); raw = raw.slice(0, noted.index); } // a note stays a note
   raw = raw.replace(/\b(?:uh+|um+|hmm+|you know)\b[,.]?/gi," ").replace(/\s+/g," ").trim();
   const phrase = key => {
     const m = raw.match(new RegExp(`\\b(?:${key})(?:\\s+is\\b|\\s*:)?\\s+(.+?)${STOP}`,"i"));
@@ -267,26 +291,42 @@ function parseSpeech(raw){
   r.salesName = phrase("sales ?(?:person|man|executive|guy)(?:'s)?(?: name)?|contact person");
   const t = digits(raw).toLowerCase().replace(/b\.? ?h\.? ?k\.?/g,"bhk");
   const pick = (...res) => { for (const re of res){ const m=t.match(re); if (m) return m[1]; } return ""; };
-  r.acres = pick(/(\d+(?:\.\d+)?)\s*acres?/);
-  const U = "(?:units?|flats?|apartments?)";
+  if (/\b(?:rental|for rent|on rent)\b/.test(t)) r.type="rent";
+  else if (/\b(?:it(?:'s| is)(?: a)? plots?|plot(?:s)? (?:project|layout)|type (?:is )?plots?|total (?:number of )?plots|\d+ plots|for plots)\b/.test(t)) r.type="plot";
+  const type = r.type || current;
+  const land = t.match(/(\d+(?:\.\d+)?)\s*(acres?|gunthas?|cents?|(?:sq\.?|square) ?(?:yards?|yd))/) || t.match(/(?:land )?area(?: is)?\s+(\d+(?:\.\d+)?)\s*((?:sq\.?|square) ?(?:feet|ft))/);
+  if (land){ r.acres = land[1]; r.areaUnit = /^a/.test(land[2]) ? "Acres" : /^g/.test(land[2]) ? "Guntha" : /^c/.test(land[2]) ? "Cents" : /y/.test(land[2]) ? "Sq.yd" : "Sq.ft"; }
+  const U = "(?:units?|flats?|apartments?|plots?|houses?)";
   const LEFT = "(?:available|left|remaining|unsold|vacant)";
-  r.available = pick(new RegExp(`${LEFT}(?:\\s+${U})?(?:\\s+(?:is|are))?\\s+(?:only\\s+)?(\\d+)\\b(?!\\s+total)`), new RegExp(`(\\d+)(?:\\s+${U})?(?:\\s+(?:is|are))?(?:\\s+(?:only|still))?\\s+${LEFT}`));
+  r.available = pick(new RegExp(`${LEFT}(?:\\s+${U})?(?:\\s+(?:is|are))?\\s+(?:only\\s+)?(\\d+)\\b(?!\\.\\d|\\s*(?:bhk|x\\b|by\\b|total|acres?|towers?|blocks?))`), new RegExp(`(\\d+)(?:\\s+${U})?(?:\\s+(?:is|are))?(?:\\s+(?:only|still))?\\s+${LEFT}`));
   r.total = pick(new RegExp(`total(?:\\s+number of)?(?:\\s+${U})?(?:\\s+(?:is|are))?\\s+(\\d+)`), /(\d+)\s+total/, new RegExp(`(\\d+)\\s+${U}(?!(?:\\s+(?:is|are))?(?:\\s+(?:only|still))?\\s+${LEFT})`));
   const many = t.match(/(\d{1,2})\s+(?:towers|blocks)\b(?:\D{0,25}?(\d+)\s+floors?)?/); // "3 towers with 14 floors each"
   if (many && +many[1] <= 26) for (let i=0; i<+many[1]; i++) r.towers.push({name:String.fromCharCode(65+i), floors:many[2] || ""});
   const letters = {be:"B",bee:"B",see:"C",sea:"C",dee:"D"};
   for (const m of t.matchAll(/(?:tower|block)\s+(be|bee|see|sea|dee|[a-z]|\d{1,2})\b(?:\s+(?:has|have|with|is|of))?\s+(\d+)\s+floors?/g))
     r.towers.push({name:letters[m[1]] || m[1].toUpperCase(), floors:m[2]});
-  const flats = [...t.matchAll(/(\d+(?:\.5)?)\s*(?:bhk|bedrooms?)/g)];
+  const flats = [...t.matchAll(type==="plot" ? /(\d{2,3})\s*(?:x|\*|×|by|into)\s*(\d{2,3})/g : /(\d+(?:\.5)?)\s*(?:bhk|bedrooms?)/g)];
   flats.forEach((m,i) => {
-    const part = t.slice(m.index+m[0].length, flats[i+1]?.index ?? t.length);
+    const part = t.slice(m.index+m[0].length, flats[i+1]?.index ?? t.length).split(/\b(?:deposit|maintenance)\b/)[0];
+    const name = type==="plot" ? `${m[1]} x ${m[2]}` : `${m[1]} BHK`;
+    const size = part.match(/(\d{3,5})\s*(?:sq|square)/)?.[1] || "";
+    if (type==="rent"){
+      const k = part.match(/(\d+(?:\.\d+)?)\s*(?:k\b|thousand)/);
+      const full = part.match(/\b(\d{4,6})\b(?!\s*(?:sq|square))/);
+      r.configs.push({type:name, size, price:k ? k[1] : full ? String(full[1]/1000) : "", unit:"Thousand"});
+      return;
+    }
     const cr = part.match(/(\d+(?:\.\d+)?)\s*(?:crores?\b|cr\b)(?:\s+(?:and\s+)?(\d+)\s*(?:lakhs?|lacs?))?/);
     const lakh = part.match(/(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?)/);
-    const size = part.match(/(\d{3,5})\s*(?:sq|square)/);
-    r.configs.push({type:`${m[1]} BHK`, size:size?.[1] || "",
+    r.configs.push({type:name, size,
       price: cr ? String(+(Number(cr[1]) + Number(cr[2]||0)/100).toFixed(4)) : lakh?.[1] || "",
       unit: cr ? "Cr" : "Lakh"});
   });
+  if (type==="rent"){
+    const money = key => { const m = t.match(new RegExp(`(?:${key})(?:\\s+(?:is|of))?\\s+(?:rs\\.? |₹ ?)?(\\d+(?:\\.\\d+)?)(?:\\s*(k\\b|thousand|lakhs?))?`));
+      return m ? String(Math.round(m[1] * (!m[2] ? 1 : /^l/.test(m[2]) ? 1e5 : 1e3))) : ""; };
+    r.deposit = money("deposit"); r.maintenance = money("maintenance");
+  }
   const said = t.replace(/(?:project name|location|located (?:in|at))\s+(?:is\s+)?[^,.;]*?(?=\s+(?:location|\d)|[,.;]|$)/g," ");
   for (const [name,words] of Object.entries(AMENITY_WORDS))
     if (new RegExp(`\\b(?:${words})\\b`).test(said)) r.amenities.push(name);
@@ -297,20 +337,40 @@ function parseSpeech(raw){
 
 /* ---------- 7-step form ---------- */
 function form(original){
-  const p = structuredClone({...original, files:original.files.map(({blob,...m}) => m)});
+  const p = structuredClone({...blank(), ...original, type:typeOf(original), files:original.files.map(({blob,...m}) => m)});
+  p.id = original.id;
   const blobs = new Map(original.files.map(f => [f.id,f.blob]));
   let step = 0; const newFiles = [], removed = [];
   stopVoice(); setNav();
-  let heard = "", note = "", listening = false, rec = null, lastField = "";
+  let target = "fields", heard = "", note = "", listening = false, rec = null, lastField = "";
   stopVoice = () => { listening=false; if (rec){ rec.onend = rec.onresult = rec.onerror = null; rec.abort(); rec=null; } };
+
+  const pageIds = () => p.type==="plot" ? [0,1,2,4,5,6] : [0,1,2,3,4,5,6]; // plots have no towers
+  const pid = () => pageIds()[step];
+  const last = () => pageIds().length - 1;
+  const title = id => id===1 && p.type==="plot" ? "Land Area" : id===2 ? (p.type==="plot"?"Plots":"Units") : id===4 ? words(p).pricing : STEPS[id];
+
+  function setType(type){
+    if (type===p.type) return true;
+    const filled = p.configs.filter(c => c.price || c.size).length;
+    const keeps = type!=="plot" && p.type!=="plot" && type!=="rent" && p.type!=="rent";
+    if (filled && !keeps && !confirm("Changing the project type clears the prices you entered. Continue?")) return false;
+    p.type = type; p.configs = rows(type); dirty = true;
+    return true;
+  }
 
   function applySpeech(text){
     text = text.trim(); if (!text) return;
+    if (target==="notes"){ p.notes = [p.notes,text].filter(Boolean).join("\n"); dirty=true; note="✓ Added to notes"; heard=""; return draw(); }
     const command = text.toLowerCase().replace(/[.!]/g,"");
-    if (command==="next" && step<6){ heard=""; note=""; return go(step+1); }
+    if (command==="next" && step<last()){ heard=""; note=""; return go(step+1); }
     if (command==="back" && step){ step--; heard=""; note=""; return draw(); }
-    const r = parseSpeech(text), filled = [];
-    for (const [k,label] of [["name","Project name"],["location","Location"],["acres","Acres"],["total","Total units"],["available","Available units"],["salesName","Salesperson"],["salesPhone","Contact number"]])
+    const r = parseSpeech(text, p.type), filled = [];
+    if (r.type && r.type!==p.type && setType(r.type)) filled.push(`Type: ${TYPES[p.type]}`);
+    if (r.notes){ p.notes = [p.notes,r.notes].filter(Boolean).join("\n"); filled.push(`Note: ${r.notes}`); }
+    if (r.areaUnit) p.areaUnit = r.areaUnit;
+    for (const [k,label] of [["deposit","Deposit"],["maintenance","Maintenance"]]) if (r[k]){ p[k]=r[k]; filled.push(`${label}: ${rupees(r[k])}`); }
+    for (const [k,label] of [["name","Project name"],["location","Location"],["acres","Land area"],["total","Total units"],["available","Available units"],["salesName","Salesperson"],["salesPhone","Contact number"]])
       if (r[k]){ p[k]=r[k]; filled.push(`${label}: ${r[k]}`); }
     for (const tw of r.towers){
       const old = p.towers.find(x => x.name.toUpperCase()===tw.name);
@@ -319,8 +379,8 @@ function form(original){
     }
     for (const c of r.configs){
       if (!c.price && !c.size) continue;
-      let old = p.configs.find(x => x.type.replace(/\s/g,"").toUpperCase()===c.type.replace(/\s/g,""));
-      if (!old) p.configs.push(old={type:c.type,size:"",price:"",unit:"Lakh"});
+      let old = p.configs.find(x => x.type.replace(/\s/g,"").toUpperCase()===c.type.replace(/\s/g,"").toUpperCase());
+      if (!old) p.configs.push(old={type:c.type,size:"",price:"",unit:c.unit});
       if (c.price){ old.price=c.price; old.unit=c.unit; }
       if (c.size) old.size=c.size;
       filled.push(`${c.type}${c.price?`: ${money(c)}`:""}${c.size?` (${c.size} sq.ft)`:""}`);
@@ -328,7 +388,7 @@ function form(original){
     for (const a of r.amenities) if (!p.amenities.includes(a)){ p.amenities.push(a); filled.push(a); }
 
     if (!filled.length){ // no keywords: type the words into the current box
-      const onStep = [["name","location"],["acres"],["total","available"],[],[],[],["salesName","salesPhone"]][step];
+      const onStep = [["name","location"],["acres"],["total","available"],[],[],[],["salesName","salesPhone"]][pid()];
       const key = onStep.includes(lastField) ? lastField : onStep.find(k => !p[k]);
       if (key){
         let value = text.replace(/\.$/,"");
@@ -342,13 +402,14 @@ function form(original){
     draw();
   }
 
-  function toggleMic(){
+  function toggleMic(to="fields"){
     if (listening){ listening=false; rec.stop(); return; }
+    target = to;
     let done = heard = ""; note="Listening… tap Stop when you finish."; listening=true;
     const start = () => {
       let current = "";
       rec = new Speech(); rec.lang="en-IN"; rec.interimResults=true;
-      rec.onresult = e => { current = [...e.results].map(x => x[0].transcript).join(" "); heard = (done+" "+current).trim(); const box=$("#heard"); if (box) box.value=heard; };
+      rec.onresult = e => { current = [...e.results].map(x => x[0].transcript).join(" "); heard = (done+" "+current).trim(); const box=$(target==="notes"?"#live":"#heard"); if (box) box.value=heard; };
       rec.onerror = e => {
         if (e.error==="no-speech" || e.error==="aborted") return;
         listening=false; note = e.error==="not-allowed" ? "Microphone is blocked. Allow it in your browser's site settings." : `Voice stopped (${e.error}). Check your internet and try again.`;
@@ -365,10 +426,10 @@ function form(original){
   }
 
   const voicePanel = () => `<div class="card voice">
-    ${Speech ? `<button class="btn ${listening?"live":"gold"}" id="mic">${listening?"■ Stop":"🎤 Speak"}</button>`
+    ${Speech ? `<button class="btn ${listening&&target==="fields"?"live":"gold"}" id="mic">${listening&&target==="fields"?"■ Stop":"🎤 Speak"}</button>`
              : `<b>Voice button needs Chrome, Edge or Safari.</b>`}
     <span class="hint">Try: “Project name Green Valley, location Whitefield, 5 acres, total 400 units, 120 available, tower A 14 floors, 2 BHK 1.2 crore, swimming pool.”</span>
-    <textarea id="heard" rows="2" placeholder="Your words appear here. You can also type." aria-label="Heard text">${esc(heard)}</textarea>
+    <textarea id="heard" rows="2" placeholder="Your words appear here. You can also type." aria-label="Heard text">${target==="fields"?esc(heard):""}</textarea>
     <button class="btn" id="fill">Fill from this text</button>
     <div class="hint" role="status">${esc(note)}</div></div>`;
 
@@ -376,21 +437,33 @@ function form(original){
     <input id="${key}" data-k="${key}" type="${type}" value="${esc(p[key])}" placeholder="${ph}" ${type==="number"?'min="0" step="any" inputmode="decimal"':""}>`;
 
   const pages = [
-    () => field("name","Project name",true,"text","e.g. Green Valley Residency") + field("location","Location",true,"text","e.g. Whitefield, Bengaluru"),
-    () => field("acres","How many acres?",false,"number","e.g. 5.5"),
-    () => field("total","Total units (flats)",true,"number","e.g. 400") + field("available","Units available now",true,"number","e.g. 120"),
+    () => `<label>Project type <span class="req">*</span></label><div class="chips">${Object.entries(TYPES).map(([k,v]) =>
+        `<button class="chip ${p.type===k?"on":""}" aria-pressed="${p.type===k}" data-type="${k}">${v}</button>`).join("")}</div>`
+      + field("name","Project name",true,"text","e.g. Green Valley Residency") + field("location","Location",true,"text","e.g. Whitefield, Bengaluru"),
+    () => field("acres", p.type==="plot"?"Land area":"How many acres?", false,"number","e.g. 5.5")
+      + (p.type==="plot" ? `<label for="areaUnit">Area unit</label><select id="areaUnit">${AREA_UNITS.map(u=>`<option ${p.areaUnit===u?"selected":""}>${u}</option>`).join("")}</select>` : ""),
+    () => field("total", p.type==="plot"?"Total plots":"Total units (flats)",true,"number","e.g. 400")
+      + field("available", p.type==="plot"?"Plots available now":p.type==="rent"?"Units available for rent":"Units available now",true,"number","e.g. 120"),
     () => `<p class="hint">Add each tower or block and its number of floors.</p><br>` + p.towers.map((t,i) => `<div class="row tower">
         <div><label>Tower / Block</label><input data-t="${i}" data-f="name" value="${esc(t.name)}" aria-label="Tower name"></div>
         <div><label>Floors</label><input data-t="${i}" data-f="floors" type="number" min="0" value="${esc(t.floors)}" aria-label="Floors"></div>
         <button class="btn danger" data-deltower="${i}" aria-label="Remove tower">✕</button></div>`).join("")
         + `<button class="btn" id="addTower">+ Add tower</button>`,
-    () => `<p class="hint">Enter a price for at least one type <span class="req">*</span>. Types without a price are left out.</p><br>` + p.configs.map((c,i) => `<div class="row price">
-        <div><label>Type</label><input data-c="${i}" data-f="type" value="${esc(c.type)}" aria-label="Flat type"></div>
-        <div><label>Size (sq.ft)</label><input data-c="${i}" data-f="size" value="${esc(c.size)}" placeholder="650" aria-label="Size"></div>
-        <div><label>Price</label><input data-c="${i}" data-f="price" type="number" min="0" step="any" value="${esc(c.price)}" placeholder="89" aria-label="Price"></div>
-        <div><label>Unit</label><select data-c="${i}" data-f="unit" aria-label="Price unit">${["Lakh","Cr"].map(u=>`<option ${c.unit===u?"selected":""}>${u}</option>`).join("")}</select></div>
+    () => {
+      const plot = p.type==="plot", rent = p.type==="rent", units = rent ? ["Thousand"] : ["Lakh","Cr"];
+      const choices = plot ? PLOT_SIZES : BHK;
+      return `<p class="hint">${plot?"Tap the plot sizes this project has.":"Tap only the types this project has."} Enter ${rent?"the monthly rent":"a price"} for at least one <span class="req">*</span>.</p>
+        <div class="chips" style="margin:10px 0 16px">${choices.map(t => { const on = p.configs.some(c=>c.type===t);
+          return `<button class="chip ${on?"on":""}" aria-pressed="${on}" data-pick="${t}">${t}</button>`; }).join("")}</div>`
+        + p.configs.map((c,i) => `<div class="row price">
+        <div><label>${plot?"Plot size (ft)":"Type"}</label><input data-c="${i}" data-f="type" value="${esc(c.type)}" aria-label="Type"></div>
+        <div><label>${plot?"Area (sq.ft)":"Size (sq.ft)"}</label><input data-c="${i}" data-f="size" value="${esc(c.size)}" placeholder="${plot?1200:650}" aria-label="Size"></div>
+        <div><label>${rent?"Rent per month":"Price"}</label><input data-c="${i}" data-f="price" type="number" min="0" step="any" value="${esc(c.price)}" placeholder="${rent?25:89}" aria-label="Price"></div>
+        <div><label>Unit</label><select data-c="${i}" data-f="unit" aria-label="Price unit">${units.map(u=>`<option ${c.unit===u?"selected":""}>${u}</option>`).join("")}</select></div>
         <button class="btn danger" data-delconfig="${i}" aria-label="Remove type">✕</button></div>`).join("")
-        + `<button class="btn" id="addConfig">+ Add more (4 BHK, Villa, Plot…)</button>`,
+        + `<button class="btn" id="addConfig">+ Add another ${plot?"size":"type"}</button>`
+        + (rent ? `<p class="hint">Rent is in thousands: type 25 for ₹25,000.</p>` + field("deposit","Security deposit (₹)",false,"number","e.g. 150000") + field("maintenance","Maintenance per month (₹)",false,"number","e.g. 3000") : "");
+    },
     () => {
       const known = Object.values(AMENITIES).flat();
       const groups = {...AMENITIES}, extra = p.amenities.filter(a => !known.includes(a));
@@ -399,7 +472,10 @@ function form(original){
         `<button class="chip ${p.amenities.includes(a)?"on":""}" aria-pressed="${p.amenities.includes(a)}" data-a="${esc(a)}">${esc(a)}</button>`).join("")}</div>`).join("")
         + `<label for="custom">Other amenity</label><div style="display:flex;gap:8px"><input id="custom" placeholder="Type and press Add"><button class="btn" id="addAmenity">Add</button></div>`;
     },
-    () => field("salesName","Salesperson's name") + field("salesPhone","Contact number",false,"tel","+91 …")
+    () => `<label for="notes">Notes</label><textarea id="notes" data-k="notes" rows="4" placeholder="Anything else: offers, possession date, approvals…">${esc(p.notes)}</textarea>`
+      + (Speech ? `<button class="btn ${listening&&target==="notes"?"live":""}" id="noteMic">${listening&&target==="notes"?"■ Stop":"🎤 Speak a note"}</button>
+         <input id="live" readonly placeholder="Spoken words appear here" aria-label="Spoken note" style="margin-top:8px" ${listening&&target==="notes"?"":"hidden"}>` : "")
+      + field("salesName","Salesperson's name") + field("salesPhone","Contact number",false,"tel","+91 …")
       + `<label for="kind">Upload images / PDFs</label>
       <select id="kind">${["Price sheet","Project photo","Floor plan","Brochure","Other"].map(k=>`<option>${k}</option>`).join("")}</select>
       <input id="upload" type="file" accept="image/*,application/pdf" multiple style="margin-top:8px">
@@ -410,46 +486,54 @@ function form(original){
 
   function problem(s){
     if (s===0 && (!p.name.trim() || !p.location.trim())) return "Project name and location are compulsory.";
-    if (s===1 && Number(p.acres) < 0) return "Acres cannot be negative.";
+    if (s===1 && Number(p.acres) < 0) return "Area cannot be negative.";
     if (s===2){
       const t=Number(p.total), a=Number(p.available);
-      if (p.total==="" || p.available==="") return "Total units and available units are compulsory.";
-      if (!Number.isInteger(t) || !Number.isInteger(a) || t<1 || a<0) return "Enter whole numbers for units.";
-      if (a>t) return "Available units cannot be more than total units.";
+      if (p.total==="" || p.available==="") return `Total and available ${words(p).units} are compulsory.`;
+      if (!Number.isInteger(t) || !Number.isInteger(a) || t<1 || a<0) return "Enter whole numbers.";
+      if (a>t) return `Available ${words(p).units} cannot be more than the total.`;
     }
     if (s===4){
-      if (!priced(p).length) return "Enter the type and price for at least one flat.";
-      if (p.configs.some(c => (Number(c.price)>0 && !c.type.trim()) || Number(c.price)<0)) return "Every price needs a flat type and cannot be negative.";
+      if (!priced(p).length) return "Enter the type and price for at least one row.";
+      if (p.configs.some(c => (Number(c.price)>0 && !c.type.trim()) || Number(c.price)<0)) return "Every price needs a type and cannot be negative.";
     }
     return "";
   }
   const go = n => {
-    for (let s=0; s<n; s++) if (problem(s)){ step=s; draw(problem(s)); return; }
+    for (let s=0; s<n; s++) if (problem(pageIds()[s])){ step=s; draw(problem(pageIds()[s])); return; }
     step=n; draw();
   };
 
   function draw(error=""){
     app.innerHTML = `${demoNote()}
-      <div class="progress">${STEPS.map((s,i)=>`<button class="${i<=step?"on":""}" data-step="${i}" aria-label="Step ${i+1}: ${s}"></button>`).join("")}</div>
-      <p class="hint">Step ${step+1} of 7</p>
+      <div class="progress">${pageIds().map((id,i)=>`<button class="${i<=step?"on":""}" data-step="${i}" aria-label="Step ${i+1}: ${title(id)}"></button>`).join("")}</div>
+      <p class="hint">Step ${step+1} of ${last()+1}</p>
       ${voicePanel()}
-      <div class="card"><h2>${STEPS[step]}</h2>${pages[step]()}
+      <div class="card"><h2>${title(pid())}</h2>${pages[pid()]()}
         ${error?`<div class="err" role="alert">${esc(error)}</div>`:""}
         <div class="actions"><button class="btn" id="back">${step?"← Back":"Cancel"}</button>
-        <button class="btn primary" id="next">${step<6?"Next →":"Save project ✓"}</button></div></div>`;
+        <button class="btn primary" id="next">${step<last()?"Next →":"Save project ✓"}</button></div></div>`;
     const on = (sel,ev,fn) => app.querySelectorAll(sel).forEach(el => el["on"+ev] = () => fn(el));
     on("[data-k]","input", el => { p[el.dataset.k]=el.value; dirty=true; });
     on("[data-t]","input", el => { p.towers[el.dataset.t][el.dataset.f]=el.value; dirty=true; });
     on("[data-c]","input", el => { p.configs[el.dataset.c][el.dataset.f]=el.value; dirty=true; });
     app.querySelector(".card:not(.voice)").addEventListener("input", () => app.querySelector(".err")?.remove());
-    on("#mic","click", toggleMic);
+    on("#mic","click", () => toggleMic());
+    on("#noteMic","click", () => toggleMic("notes"));
+    on("#areaUnit","change", el => { p.areaUnit=el.value; dirty=true; });
+    on("[data-type]","click", el => { if (setType(el.dataset.type)) draw(); });
     on("#heard","input", el => { heard=el.value; });
     on("#fill","click", () => applySpeech(heard));
     app.querySelectorAll("[data-k]").forEach(el => el.onfocus = () => { lastField=el.dataset.k; });
     const change = fn => el => { fn(el); dirty=true; draw(); };
+    on("[data-pick]","click", change(el => {
+      const i = p.configs.findIndex(c => c.type===el.dataset.pick);
+      if (i>=0) p.configs.splice(i,1);
+      else p.configs.push({type:el.dataset.pick,size:"",price:"",unit:p.type==="rent"?"Thousand":"Lakh"});
+    }));
     on("#addTower","click", change(() => p.towers.push({name:String.fromCharCode(65+p.towers.length%26),floors:""})));
     on("[data-deltower]","click", change(el => p.towers.splice(el.dataset.deltower,1)));
-    on("#addConfig","click", change(() => p.configs.push({type:"",size:"",price:"",unit:"Cr"})));
+    on("#addConfig","click", change(() => p.configs.push({type:"",size:"",price:"",unit:p.type==="rent"?"Thousand":"Lakh"})));
     on("[data-delconfig]","click", change(el => p.configs.splice(el.dataset.delconfig,1)));
     on("[data-a]","click", change(el => { const a=el.dataset.a; p.amenities = p.amenities.includes(a) ? p.amenities.filter(x=>x!==a) : [...p.amenities,a]; }));
     const addAmenity = change(() => { const v=$("#custom").value.trim(); if (v && !p.amenities.includes(v)) p.amenities.push(v); });
@@ -470,12 +554,12 @@ function form(original){
     on("[data-step]","click", el => go(Number(el.dataset.step)));
     on("#back","click", () => { if (step) { step--; draw(); } else if (leave()) home(); });
     on("#next","click", async btn => {
-      if (step<6) return go(step+1);
-      for (const s of [0,1,2,4]) if (problem(s)){ step=s; return draw(problem(s)); }
+      if (step<last()) return go(step+1);
+      for (const id of [0,1,2,4]) if (problem(id)){ step=pageIds().indexOf(id); return draw(problem(id)); }
       stopVoice(); btn.disabled=true; btn.textContent="Saving…";
       try {
         const clean = {...p, name:p.name.trim(), location:p.location.trim(),
-          towers:p.towers.filter(t=>t.name.trim()), configs:priced(p),
+          towers:p.type==="plot" ? [] : p.towers.filter(t=>t.name.trim()), configs:priced(p),
           files:p.files.map(f => blobs.get(f.id) ? {...f, blob:blobs.get(f.id)} : f)};
         const saved = await store.save(clean, newFiles, removed);
         dirty=false; toast("Project saved"); view(saved);
@@ -500,12 +584,14 @@ async function view(p){
       <button class="btn" id="back">← All projects</button>
       <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="copy">Copy details</button>
       <button class="btn" id="print">Print / Save PDF</button><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Delete</button></span></div>
-    <div class="hero ${cover?"photo":""}"><h1>${esc(p.name)}</h1><p>📍 ${esc(p.location)}</p>${cover?"":skyline}</div>
-    <div class="stats">${stat(startPrice(p),"Starting price")}${stat(p.available,"Units available")}${stat(p.total,"Total units")}${stat(p.acres||"—","Acres")}${stat(p.towers.length||"—","Towers / Blocks")}</div>
-    <section class="card"><h2>Dimensions & Pricing</h2><table><tr><th>Type</th><th>Size (sq.ft)</th><th>Price</th></tr>
+    <div class="hero ${cover?"photo":""}"><h1>${esc(p.name)}</h1><p>📍 ${esc(p.location)} · ${TYPES[typeOf(p)]}</p>${cover?"":skyline}</div>
+    <div class="stats">${stat(startPrice(p), typeOf(p)==="rent"?"Rent from":"Starting price")}${stat(p.available,`${words(p).units[0].toUpperCase()+words(p).units.slice(1)} available`)}${stat(p.total,`Total ${words(p).units}`)}${stat(area(p)||"—","Land area")}${typeOf(p)==="plot"?"":stat(p.towers.length||"—","Towers / Blocks")}
+      ${typeOf(p)==="rent" && p.deposit ? stat(rupees(p.deposit),"Security deposit") : ""}${typeOf(p)==="rent" && p.maintenance ? stat(rupees(p.maintenance),"Maintenance / month") : ""}</div>
+    <section class="card"><h2>${words(p).pricing}</h2><table><tr><th>${typeOf(p)==="plot"?"Plot size":"Type"}</th><th>${typeOf(p)==="plot"?"Area":"Size"} (sq.ft)</th><th>${typeOf(p)==="rent"?"Rent":"Price"}</th></tr>
       ${priced(p).map(c=>`<tr><td><b>${esc(c.type)}</b></td><td>${esc(c.size||"—")}</td><td><b>${esc(money(c))}</b></td></tr>`).join("")}</table></section>
-    <section class="card"><h2>Towers & Floors</h2>${p.towers.map(t=>`<span class="tag">${esc(t.name)}${t.floors?` · ${esc(t.floors)} floors`:""}</span>`).join("")||"Not added"}</section>
+    ${typeOf(p)==="plot" ? "" : `<section class="card"><h2>Towers & Floors</h2>${p.towers.map(t=>`<span class="tag">${esc(t.name)}${t.floors?` · ${esc(t.floors)} floors`:""}</span>`).join("")||"Not added"}</section>`}
     <section class="card"><h2>Amenities</h2>${p.amenities.map(a=>`<span class="tag">✓ ${esc(a)}</span>`).join("")||"Not added"}</section>
+    <section class="card"><h2>Notes</h2><div style="white-space:pre-wrap">${esc(p.notes||"No notes")}</div></section>
     <section class="card"><h2>Sales Contact</h2><b>${esc(p.salesName||"Not added")}</b><br>${phone?`<a href="tel:${esc(phone)}">${esc(p.salesPhone)}</a>`:""}</section>
     <section class="card"><h2>Documents & Photos</h2><div class="files">${p.files.map((f,i)=>`<a class="file" href="${esc(urls[i])}" target="_blank" rel="noopener" style="color:inherit">
       ${f.type.startsWith("image/")?`<img src="${esc(urls[i])}" alt="${esc(f.name)}">`:'<div class="pdf">PDF</div>'}<b>${esc(f.kind)}</b><br>${esc(f.name)}</a>`).join("")||"No files uploaded"}</div></section>`;
